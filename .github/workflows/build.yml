@@ -1,0 +1,67 @@
+name: Build Windows x64
+
+on:
+  push:
+    branches:
+      - main
+    tags:
+      - 'v*'
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    runs-on: windows-latest
+    steps:
+      - name: Check out source
+        uses: actions/checkout@v4
+
+      - name: Compile with .NET Framework C# compiler
+        shell: pwsh
+        run: |
+          $csc = Join-Path $env:WINDIR 'Microsoft.NET\Framework64\v4.0.30319\csc.exe'
+          if (-not (Test-Path $csc)) { throw "C# compiler not found: $csc" }
+          New-Item -ItemType Directory -Path build -Force | Out-Null
+          & $csc /nologo /optimize+ /platform:x64 /target:winexe /reference:System.Windows.Forms.dll /reference:System.Drawing.dll /out:build\SpeakermicMapper.exe Properties\AssemblyInfo.cs Program.cs MainForm.cs SpeakermicMapper.cs TrayService.cs
+          if ($LASTEXITCODE -ne 0) { throw "Compilation failed with exit code $LASTEXITCODE" }
+          if (-not (Test-Path build\SpeakermicMapper.exe)) { throw 'Executable was not produced' }
+
+      - name: Package build output
+        shell: pwsh
+        run: |
+          Copy-Item README.md build\README.md
+          Copy-Item LICENSE build\LICENSE.txt
+          Copy-Item docs build\docs -Recurse
+
+      - name: Upload executable artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: SpeakermicMapper-win-x64
+          path: build/
+          if-no-files-found: error
+          retention-days: 14
+
+  release:
+    if: startsWith(github.ref, 'refs/tags/v')
+    needs: build
+    runs-on: windows-latest
+    permissions:
+      contents: write
+    steps:
+      - name: Download executable artifact
+        uses: actions/download-artifact@v4
+        with:
+          name: SpeakermicMapper-win-x64
+          path: dist
+
+      - name: Publish GitHub Release
+        shell: pwsh
+        env:
+          GH_TOKEN: ${{ github.token }}
+          RELEASE_TAG: ${{ github.ref_name }}
+        run: |
+          gh release create "$env:RELEASE_TAG" dist\SpeakermicMapper.exe dist\README.md dist\LICENSE.txt dist\docs\screenshot.png --title "Speakermic Windows Mapper $env:RELEASE_TAG" --generate-notes --verify-tag
+          if ($LASTEXITCODE -ne 0) { throw "Release creation failed with exit code $LASTEXITCODE" }
